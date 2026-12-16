@@ -2,22 +2,20 @@
 
 A QField app-wide plugin for hiding the menu entries and editing tools you never use. Keep different sets of choices as profiles and switch between them.
 
-Latest release: **[v0.2](https://github.com/TyHol/qfield-menu-customizer/releases/latest)**
+Latest release: **[v0.3](https://github.com/TyHol/qfield-menu-customizer/releases/latest)**
 
 ## Install
-<img width="150" height="150" alt="QR code for the v0.2 install link" src="install_qr_qfield-menu-customizer-v0.2.png" />
+<img width="150" height="150" alt="image" src="https://github.com/user-attachments/assets/4be715ac-22cc-4970-8963-828142ad264c" />
+
 
 **From a link:** in QField, open **Settings → Plugins → Install plugin from URL** and paste the link below, or scan the QR code:
 
 ```
-https://github.com/TyHol/qfield-menu-customizer/releases/download/v0.2/qfield-menu-customizer-v0.2.zip
+https://github.com/TyHol/qfield-menu-customizer/releases/download/v0.3/qfield-menu-customizer-v0.3.zip
 ```
-
-**By copying files:** download `qfield-menu-customizer-v0.2.zip` from the [release page](https://github.com/TyHol/qfield-menu-customizer/releases/latest) and unzip it into a `qfield-menu-customizer` folder inside QField's `plugins` directory. To find that directory, open *About QField* and tap the app location label at the bottom.
 
 Then enable **Menu Customizer** in Plugin Manager.
 
-To build the zip yourself, run `./package.ps1`. It writes `dist/qfield-menu-customizer-v<version>.zip`.
 
 ## Use
 
