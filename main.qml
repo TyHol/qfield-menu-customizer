@@ -68,9 +68,11 @@ Item {
   // Buttons that can be hidden. QField gives most of them no text, so the labels
   // are ours. A button is found by its icon ("icons" when QField changes it with
   // the button's state), narrowed down by "drawer" or "property" where other
-  // buttons share the icon, or by its object name. "fade" makes a button
-  // see-through and untouchable instead of shrinking it: the search bar's size
-  // follows its own state.
+  // buttons share the icon, or by its object name. A "drawer" of "@pie" means one
+  // of QField's ring menus. "fade" makes a button see-through and untouchable
+  // instead of shrinking it: the search bar's size follows its own state, and a
+  // ring spaces its buttons by their number. "lift" hides the item that many
+  // parents up instead of the button itself.
   readonly property var toolGroups: [
     {
       "title": qsTr("Map Buttons"),
@@ -91,6 +93,67 @@ Item {
         {
           "icon": "ic_elevation_white_24dp",
           "label": qsTr("Elevation profile, in the measure tool")
+        }
+      ]
+    },
+    {
+      "title": qsTr("Location Marker Buttons"),
+      "hint": qsTr("Ring of buttons when you tap your location on the map. Hidden ones leave a gap."),
+      "drawer": "@pie",
+      "tools": [
+        {
+          "icon": "ic_location_cursor_lock_white_24dp",
+          "fade": true,
+          "label": qsTr("Lock the coordinate cursor to your location")
+        },
+        {
+          "icon": "ic_location_canvas_lock_white_24dp",
+          "fade": true,
+          "label": qsTr("Lock the map to your location")
+        },
+        {
+          "icon": "ic_add_bookmark_black_24dp",
+          "fade": true,
+          "label": qsTr("Add a bookmark at your location")
+        },
+        {
+          "icon": "ic_copy_black_24dp",
+          "fade": true,
+          "label": qsTr("Copy your location")
+        },
+        {
+          "icon": "ic_info_white_24dp",
+          "fade": true,
+          "label": qsTr("Show position information")
+        },
+        {
+          "icon": "directions_walk_24dp",
+          "fade": true,
+          "label": qsTr("Tracking")
+        },
+        {
+          // In the middle of the ring, on a round background of its own
+          "icon": "ic_geometry_mixed_24dp",
+          "fade": true,
+          "lift": 2,
+          "label": qsTr("Features here, in the middle when there are any")
+        }
+      ]
+    },
+    {
+      "title": qsTr("Destination Marker Buttons"),
+      "hint": qsTr("Ring of buttons when you tap the navigation destination on the map. Hidden ones leave a gap."),
+      "drawer": "@pie",
+      "tools": [
+        {
+          "icon": "ic_delete_forever_white_24dp",
+          "fade": true,
+          "label": qsTr("Clear destination")
+        },
+        {
+          "icon": "ic_radar_grey_24dp",
+          "fade": true,
+          "label": qsTr("Always show the precise view")
         }
       ]
     },
@@ -307,6 +370,14 @@ Item {
   // Entries and buttons we collapsed, so they can be brought back
   property var collapsedItems: []
 
+  // The row of plugin buttons at the top of Map Canvas Options and the divider
+  // under it, whether we're sizing the row, and the height QField gives it
+  property var pluginRow: null
+  property var pluginRowDivider: null
+  property bool pluginRowSized: false
+  property real pluginRowHeight: 48
+  readonly property string addBookmarkText: qsTranslate("qgismobileapp", "Add Bookmark")
+
   // The main menu's Settings entry always stays visible: Settings also opens the
   // Plugin Manager, so it's the way back here. It's recognised by its text, or
   // by its icon if QField renames it or its menu.
@@ -369,10 +440,20 @@ Item {
     }
   }
 
+  // QField makes plugins outside its window. This item is put in the window to
+  // reach the window's overlay, where popups go when they open.
+  Item {
+    id: windowProbe
+    parent: plugin.appWindow.contentItem
+    visible: false
+    readonly property var overlay: Overlay.overlay
+  }
+
   // Menus QField makes while running, such as the ones beside attribute form
-  // fields, are caught as they open: an opening popup goes into the window's overlay.
+  // fields, are caught as they open: an opening popup goes into the window's
+  // overlay, just before aboutToShow.
   Connections {
-    target: plugin.appWindow.overlay || null
+    target: windowProbe.overlay || null
 
     function onChildrenChanged() {
       plugin.hookOpeningMenus();
@@ -409,6 +490,14 @@ Item {
       } catch (e) {}
     }
     collapsedItems = [];
+    try {
+      if (pluginRowSized && isAlive(pluginRow)) {
+        pluginRow.height = pluginRow.children.length > 0 ? pluginRowHeight : 0;
+      }
+      if (isAlive(pluginRowDivider) && isAlive(pluginRow) && pluginRow.children.length === 0) {
+        pluginRowDivider.height = 0;
+      }
+    } catch (e) {}
   }
 
   // Called by QField's Plugin Manager configure button
@@ -877,6 +966,11 @@ Item {
     return typeof o.itemAt === "function" && typeof o.popup === "function" && typeof o.dismiss === "function" && typeof o.title === "string";
   }
 
+  // QField's ring menus (QfToolButtonPie): menus that lay buttons out in a circle
+  function isPie(o) {
+    return isMenu(o) && typeof o.numberOfButtons === "number" && typeof o.bandWidth === "number";
+  }
+
   function isSeparator(o) {
     return String(o).indexOf("MenuSeparator") !== -1;
   }
@@ -903,7 +997,7 @@ Item {
     return "@tool::" + (tool.icon || tool.objectName);
   }
 
-  // Icon name or object name -> { "key", "drawer", "property", "fade" }
+  // Icon name or object name -> { "key", "drawer", "property", "fade", "lift" }
   function toolLookup(field) {
     const map = {};
     for (const group of toolGroups) {
@@ -914,7 +1008,8 @@ Item {
             "key": toolKey(tool),
             "drawer": group.drawer,
             "property": tool.property || "",
-            "fade": !!tool.fade
+            "fade": !!tool.fade,
+            "lift": tool.lift || 0
           };
         }
       }
@@ -997,17 +1092,22 @@ Item {
         continue;
       }
       seen.add(o);
-      const drawer = typeof o.name === "string" && o.name !== "" && typeof o.collapsed === "boolean" ? o.name : parentDrawer;
+      const pie = isPie(o);
+      const drawer = pie ? "@pie" : typeof o.name === "string" && o.name !== "" && typeof o.collapsed === "boolean" ? o.name : parentDrawer;
       if (isMenu(o)) {
-        if (o !== profileMenu) {
+        if (o !== profileMenu && !pie) {
           menus.push(o);
         }
       } else {
         const tool = matchTool(o, drawer);
         if (tool) {
+          let item = o;
+          for (let n = 0; n < tool.lift && item.parent; n++) {
+            item = item.parent;
+          }
           tools.push({
             "key": tool.key,
-            "item": o,
+            "item": item,
             "fade": tool.fade
           });
         }
@@ -1020,6 +1120,9 @@ Item {
       pushAll(o.contentChildren, drawer); // Container items, such as COGO operation buttons made by a Repeater
       if (o.item) {
         push(o.item, drawer); // Loader content
+      }
+      if (pie) {
+        push(o.contentItem, drawer); // the ring's middle button
       }
     }
     return {
@@ -1041,6 +1144,7 @@ Item {
     for (const menu of found.menus) {
       hookMenu(menu);
     }
+    fitPluginRow();
   }
 
   // Attaches our aboutToShow handler, once per menu. Returns whether the menu is new.
@@ -1064,7 +1168,7 @@ Item {
   // Hooks menus QField made after the last scan as they open, and applies the
   // profile to them straight away in case aboutToShow came first
   function hookOpeningMenus() {
-    const children = appWindow.overlay.children;
+    const children = windowProbe.overlay ? windowProbe.overlay.children : [];
     for (let i = 0; i < children.length; i++) {
       const menu = menuOfPopupItem(children[i]);
       if (menu && menu !== profileMenu && hookedMenus.indexOf(menu) === -1) {
@@ -1300,6 +1404,14 @@ Item {
       collapsedItems.splice(index, 1);
     }
     item.opacity = 1;
+    if (item === pluginRowDivider && isAlive(pluginRow)) {
+      // As QField sizes it: shown while the row of plugin buttons has any
+      const row = pluginRow;
+      item.height = Qt.binding(function () {
+        return row.children.length > 0 ? item.implicitHeight : 0;
+      });
+      return;
+    }
     item.height = Qt.binding(function () {
       return item.visible ? (item.implicitHeight > 0 ? item.implicitHeight : 48) : 0;
     });
@@ -1337,6 +1449,10 @@ Item {
       rememberSeen(keys);
     } else if (projectMenuTitles.indexOf(title) !== -1) {
       rememberProjectSeen(keys);
+    }
+
+    if (menu.objectName === "canvasMenu") {
+      fitPluginRow();
     }
 
     if (hiddenCount > 0) {
@@ -1382,6 +1498,53 @@ Item {
           restoreTool(t);
         }
       } catch (e) {}
+    }
+    fitPluginRow();
+  }
+
+  // QField gives the row of plugin buttons at the top of Map Canvas Options
+  // Add Bookmark's height whenever it holds any buttons. With all its buttons
+  // hidden it would stay as an empty row, and hiding Add Bookmark would hide the
+  // buttons too. In those two cases we size the row ourselves, and hide the
+  // divider under it while it's empty.
+  function fitPluginRow() {
+    const row = watchedPlaces.find(p => isAlive(p) && p.objectName === "canvasMenuActionsToolbar") || null;
+    const menu = hookedMenus.find(m => isAlive(m) && m.objectName === "canvasMenu") || null;
+    if (!row || !menu) {
+      return;
+    }
+    pluginRow = row;
+    pluginRowDivider = null;
+    for (let i = 0; i < menu.count - 1; i++) {
+      if (menu.itemAt(i) === row) {
+        const next = menu.itemAt(i + 1);
+        pluginRowDivider = next && isSeparator(next) ? next : null;
+        break;
+      }
+    }
+    const buttons = row.children.length;
+    let shown = 0;
+    for (let i = 0; i < buttons; i++) {
+      if (indexOfCollapsed(row.children[i]) === -1) {
+        shown++;
+      }
+    }
+    const bookmarkHidden = collapsedItems.some(c => c.menu === menu && !c.separator && isAlive(c.item) && c.item.text === addBookmarkText);
+    if (!pluginRowSized && row.height > 0) {
+      pluginRowHeight = row.height;
+    }
+    if (buttons > 0 && (shown === 0 || bookmarkHidden)) {
+      row.height = shown > 0 ? pluginRowHeight : 0;
+      pluginRowSized = true;
+    } else if (pluginRowSized) {
+      const height = pluginRowHeight;
+      row.height = Qt.binding(function () {
+        return row.children.length > 0 ? height : 0;
+      });
+      pluginRowSized = false;
+    }
+    if (pluginRowDivider && buttons > 0 && row.height === 0) {
+      collapse(menu, pluginRowDivider, true);
     }
   }
 

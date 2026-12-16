@@ -58,13 +58,17 @@ ApplicationWindow {
         id: canvasMenu
         objectName: "canvasMenu"
         title: "Map Canvas Options"
-        // QField's row for plugin buttons, with one from a plugin loaded before this one
+        // QField's row for plugin buttons, with one from a plugin loaded before this one.
+        // Sized as QField does: Add Bookmark's height while it has any buttons, and
+        // the divider under it shown while it has any.
         Row {
+            id: canvasPluginRow
             objectName: "canvasMenuActionsToolbar"
-            height: 40
+            height: children.length > 0 ? addBookmarkItem.height : 0
             QfToolButton { id: canvasPluginBtn; text: ""; width: 40; height: 40; iconSource: "file:///plugins/snap-tools/icon.svg" }
         }
-        MenuItem { text: "Add Bookmark" }
+        MenuSeparator { id: canvasRowDivider; height: canvasPluginRow.children.length > 0 ? undefined : 0 }
+        MenuItem { id: addBookmarkItem; text: "Add Bookmark"; height: 48 }
         MenuItem { text: "Set as Destination" }
         // One sub-menu per feature under the long-press, titled with its name
         Menu {
@@ -148,6 +152,38 @@ ApplicationWindow {
     // The COGO point parameter's button shares an icon with the positioning button: never touched
     QfToolButton { id: cogoPointBtn; x: 360; y: 120; iconSource: root.themed + "ic_location_valid_white_24dp.svg" }
     QfToolButton { id: elevationBtn; x: 360; y: 180; iconSource: root.themed + "ic_elevation_white_24dp.svg" }
+    // QField's ring menus (QfToolButtonPie): menus that lay their buttons out in a
+    // circle. The location marker's has a middle button loaded into a round background.
+    Menu {
+        id: locationPie
+        readonly property int numberOfButtons: count
+        property int bandWidth: 48
+        contentItem: Item {
+            PathView {
+                interactive: false
+                model: locationPie.contentModel
+                path: Path { startX: 0; startY: 50; PathLine { x: 150; y: 50 } }
+            }
+            Item {
+                id: pieMiddle
+                width: 52; height: 52
+                Loader { sourceComponent: Component { QfToolButton { width: 40; height: 40; iconSource: root.themed + "ic_geometry_mixed_24dp.svg" } } }
+            }
+        }
+        QfToolButton { id: pieLockBtn; width: 40; height: 40; iconSource: root.themed + "ic_location_cursor_lock_white_24dp.svg" }
+        QfToolButton { id: pieCopyBtn; width: 40; height: 40; iconSource: root.themed + "ic_copy_black_24dp.svg" }
+        QfToolButton { id: pieWalkBtn; width: 40; height: 40; iconSource: root.themed + "directions_walk_24dp.svg" }
+    }
+    Menu {
+        id: destinationPie
+        readonly property int numberOfButtons: count
+        property int bandWidth: 48
+        contentItem: Item {}
+        QfToolButton { id: pieClearBtn; width: 40; height: 40; iconSource: root.themed + "ic_delete_forever_white_24dp.svg" }
+        QfToolButton { id: pieRadarBtn; width: 40; height: 40; iconSource: root.themed + "ic_radar_grey_24dp.svg" }
+    }
+    // Same icon as a ring button, outside a ring: never touched
+    QfToolButton { id: otherCopyBtn; x: 300; y: 300; width: 40; height: 40; iconSource: root.themed + "ic_copy_black_24dp.svg" }
     // Where plugins put map buttons: empty until a plugin adds one
     Column { id: pluginsToolbar; objectName: "pluginsToolbar"; x: 360; y: 240; spacing: 4 }
     // The side panel's top row with QField's own buttons. No Cloud button, so it shows as not found.
@@ -276,7 +312,9 @@ ApplicationWindow {
             eq(plugin.hiddenKeysOf("Profile 1"), ["Main Menu::Plugin Manager"], "0.1 hidden entries carried over")
             eq(plugin.defaultProfile, "Profile 1", "Profile 1 is the default")
             eq(plugin.currentProfile, "Profile 1", "starts with the default")
-            eq(plugin.toolButtons.length, 19, "finds tools, map and side panel buttons and a plugin's button; not the legend or COGO point buttons")
+            eq(plugin.toolButtons.length, 25, "finds tools, map, side panel and ring buttons and a plugin's button; not the legend, COGO point or other copy buttons")
+            check(plugin.hookedMenus.indexOf(locationPie) === -1 && plugin.hookedMenus.indexOf(destinationPie) === -1, "ring menus aren't handled as menus of entries")
+            check(plugin.toolButtons.some(t => t.item === pieMiddle), "the ring's middle button is handled with its background")
             eq([geomTool(0).width, geomTool(1).width, geomTool(4).width], [48, 48, 48], "geometry tools untouched at start")
             eq([cogoBtn.width, snapBtn.width, angleBtn.width, cogoOp(1).width], [40, 40, 40, 40], "tools shown at start")
             check(fileBackend.setting("qfieldMenuCustomizer/profileList").indexOf("Plugin Manager") !== -1, "profiles saved after migration")
@@ -330,7 +368,9 @@ ApplicationWindow {
             check(!plugin.hidden["Main Menu::Settings"], "Settings not in hidden list")
             eq([plugin.groupState("app"), plugin.groupState("plugins")], [Qt.Unchecked, Qt.Unchecked], "Hide all unticks App and Plugins")
             check(plugin.hidden["Map Canvas Options::Add Bookmark"] && plugin.hidden["Item Menu::Scan Code"] && plugin.hidden["@identifiedFeature::@layer"] && plugin.hidden["Map Canvas Options::@identifiedFeatures"], "Hide all covers live menus, field menus and feature sub-menus")
-            eq(plugin.hiddenKeysOf("Profile 1").length, 48, "Hide all saved to the profile (8 menu entries, 19 from menus made on the fly, 20 tools and buttons, 1 plugin button)")
+            eq(plugin.hiddenKeysOf("Profile 1").length, 57, "Hide all saved to the profile (8 menu entries, 19 from menus made on the fly, 29 tools and buttons, 1 plugin button)")
+            eq([pieCopyBtn.opacity, pieCopyBtn.enabled, pieCopyBtn.width, pieClearBtn.opacity, pieMiddle.opacity, pieMiddle.enabled], [0, false, 40, 0, 0, false], "ring buttons faded and untouchable, keeping their places")
+            eq([otherCopyBtn.opacity, otherCopyBtn.enabled], [1, true], "same icon outside a ring untouched")
             eq([geomTool(0).width, geomTool(3).width], [0, 0], "Hide all hides geometry tools")
             eq([cogoBtn.width, snapBtn.width, angleBtn.width, cogoOp(0).width], [0, 0, 0, 0], "Hide all hides tools at once")
             eq([gnssBtn.width, elevationBtn.width, measureBtn.width, canvasPluginBtn.width], [0, 0, 0, 0], "and map, side panel and plugin buttons")
@@ -369,8 +409,9 @@ ApplicationWindow {
             eq(combo.currentIndex, 1, "drop-down follows the new profile")
             eq(combo.displayText, "Profile 2", "drop-down text")
             eq(plugin.groupState("app"), Qt.Checked, "all ticked in new profile")
-            eq([cogoBtn.width, snapBtn.width, cogoOp(0).width, gnssBtn.width, canvasPluginBtn.width], [40, 40, 40, 48, 40], "new profile shows buttons")
-            eq([locator.opacity, locator.enabled], [1, true], "and the search bar")
+            eq([cogoBtn.width, snapBtn.width, cogoOp(0).width, gnssBtn.width], [40, 40, 40, 48], "new profile shows buttons")
+            eq([locator.opacity, locator.enabled, canvasPluginBtn.opacity], [1, true, 1], "and the search bar and plugin button")
+            eq([pieCopyBtn.opacity, pieCopyBtn.enabled, pieClearBtn.enabled, pieMiddle.opacity, pieMiddle.enabled], [1, true, true, 1, true], "and the ring buttons")
             tap(delegateFor("Map Canvas Options::Add Bookmark"))
         },
         function () {
@@ -428,6 +469,7 @@ ApplicationWindow {
         },
         function () {
             eq(collapsedIn(canvasMenu), ["Add Bookmark", "Set as Destination", "Trees: 12"], "Profile 1 (after Hide all) applied to Map Canvas Options, feature sub-menus too")
+            eq([canvasPluginRow.height, canvasRowDivider.height], [0, 0], "plugin row with all its buttons hidden takes no room, nor its divider")
             canvasMenu.close()
             plugin.switchProfile("Profile 2")
         },
@@ -436,6 +478,8 @@ ApplicationWindow {
         },
         function () {
             eq(collapsedIn(canvasMenu), ["Add Bookmark"], "Profile 2 hides only Add Bookmark")
+            eq(canvasPluginBtn.width, 40, "plugin button back at full size in the open menu")
+            check(canvasPluginRow.height === 48 && canvasRowDivider.height > 0, "hiding Add Bookmark leaves the plugin row and its divider (" + canvasPluginRow.height + ", " + canvasRowDivider.height + ")")
             canvasMenu.close()
             mainMenu.open()
         },
@@ -646,6 +690,41 @@ ApplicationWindow {
             eq(pluginButtons[0].width, 0, "tap hides a plugin's button")
             plugin.setEntryHidden("@plugin::pluginsToolbar::tracker/icon.svg", false)
             eq(pluginButtons[0].width, 40, "and it comes back")
+            // ── Rings, and the plugin row in Map Canvas Options ──
+            plugin.setEntryHidden("@tool::ic_copy_black_24dp", true)
+            plugin.setEntryHidden("@tool::ic_geometry_mixed_24dp", true)
+            eq([pieCopyBtn.opacity, pieCopyBtn.enabled, pieWalkBtn.opacity, pieLockBtn.enabled], [0, false, 1, true], "one ring button hidden, the others stay")
+            eq([pieMiddle.opacity, pieMiddle.enabled], [0, false], "the middle button goes with its background")
+            plugin.setEntryHidden("@tool::ic_copy_black_24dp", false)
+            plugin.setEntryHidden("@tool::ic_geometry_mixed_24dp", false)
+            eq([pieCopyBtn.opacity, pieCopyBtn.enabled, pieMiddle.opacity, pieMiddle.enabled], [1, true, 1, true], "shown again")
+            plugin.buildTree()
+            eq(delegateFor("@tool::ic_location_canvas_lock_white_24dp").note, "Not found in this QField version", "ring button missing from QField marked")
+            eq(delegateFor("@tool::ic_radar_grey_24dp").note, "", "found ring button not marked")
+            plugin.setEntryHidden("@plugin::canvasMenuActionsToolbar::snap-tools/icon.svg", true)
+            canvasMenu.open()
+        },
+        function () {
+            eq([canvasPluginRow.height, canvasRowDivider.height], [0, 0], "row emptied by hiding its button takes no room")
+            canvasMenu.close()
+            plugin.setEntryHidden("@plugin::canvasMenuActionsToolbar::snap-tools/icon.svg", false)
+        },
+        function () {
+            canvasMenu.open()                                   // a step after closing, as a user would
+        },
+        function () {
+            check(canvasPluginRow.height === 48 && canvasRowDivider.height > 0, "row and divider back when its button shows (" + canvasPluginRow.height + ", " + canvasRowDivider.height + ")")
+            check(!plugin.pluginRowSized, "row follows its buttons again")
+            canvasMenu.close()
+            canvasPluginBtn.parent = null                           // the plugin takes its button away
+        },
+        function () {
+            canvasMenu.open()
+        },
+        function () {
+            eq([canvasPluginRow.height, canvasRowDivider.height], [0, 0], "a row with no buttons and its divider stay out, as in QField")
+            canvasMenu.close()
+            canvasPluginBtn.parent = canvasPluginRow
             // ── Field menus: made with a feature form, long after startup ──
             plugin.setEntryHidden("Item Menu::Scan Code", true)
             plugin.setEntryHidden("Child Menu::Delete Feature", true)
