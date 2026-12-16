@@ -2031,24 +2031,13 @@ Item {
         }
       }
 
-      Label {
-        Layout.fillWidth: true
-        text: plugin.currentProfile === plugin.defaultProfile ? qsTr("QField starts with this profile.") : qsTr("In use until QField restarts. QField starts with %1, the default.").arg(plugin.defaultProfile)
-        wrapMode: Text.WordWrap
-        font: Theme.tipFont
-        color: Theme.secondaryTextColor
-      }
-
       RowLayout {
         Layout.fillWidth: true
         spacing: 8
 
-        Label {
+        // Keeps the buttons at the right
+        Item {
           Layout.fillWidth: true
-          text: qsTr("Untick what you want hidden. Tap a menu to see its entries. Menus change the next time they open, buttons and tools straight away.")
-          wrapMode: Text.WordWrap
-          font: Theme.tipFont
-          color: Theme.secondaryTextColor
         }
 
         Button {
