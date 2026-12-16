@@ -73,6 +73,17 @@ Tool buttons have no text, so they're found by icon: digitizing tools only insid
 
 Profiles are saved in the `qfieldMenuCustomizer` settings category, under `profileList` (JSON) and `defaultProfile`.
 
+## Tests
+
+`tests/qml` runs `main.qml` outside QField, with stand-ins for the parts of QField it uses (menus, tool buttons, project, clipboard and file access). It goes through every feature with real taps, and fails on any failed check, QML warning or JavaScript error.
+
+```
+pip install PySide6-Essentials
+python tests/qml/run_tests.py
+```
+
+If PySide6 is installed outside site-packages, set `PYSIDE6_DIR` to the folder that contains it. Set `MENU_CUSTOMIZER_SHOTS` to a folder to save screenshots of the dialogs.
+
 ## Limitations
 
 - **Settings can't be hidden** from Main Menu. Settings is the way back to Plugin Manager if you hide that entry.

@@ -1,0 +1,4 @@
+module org.qfield
+QfToolButton 1.0 QfToolButton.qml
+PlatformUtilities 1.0 PlatformUtilities.qml
+singleton FileUtils 1.0 FileUtils.qml
