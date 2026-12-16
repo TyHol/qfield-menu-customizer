@@ -42,8 +42,13 @@ SHOTS = os.environ.get("MENU_CUSTOMIZER_SHOTS", "")
 TMP = tempfile.mkdtemp(prefix="menu-customizer-test-")
 PROJECT = os.path.join(TMP, "project").replace("\\", "/")
 OUTSIDE = os.path.join(TMP, "outside").replace("\\", "/")
+ICONS = os.path.join(TMP, "icons")
 os.makedirs(PROJECT)
 os.makedirs(OUTSIDE)
+os.makedirs(ICONS)
+# QField's Settings icon, so a menu entry can carry it
+with open(os.path.join(ICONS, "ic_tune_white_24dp.svg"), "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24"/></svg>')
 if SHOTS:
     os.makedirs(SHOTS, exist_ok=True)
 
@@ -93,6 +98,11 @@ class FileBackend(QObject):
     @Slot(str, result=str)
     def setting(self, key):
         return str(QSettings().value(key, ""))
+
+    @Slot(str)
+    def setAppVersion(self, version):
+        """As if QField were updated: the plugin reads it when it next loads."""
+        ctx.setContextProperty("appVersion", version)
 
 
 class Finger(QObject):
@@ -144,6 +154,8 @@ ctx.setContextProperty("finger", finger)
 ctx.setContextProperty("mainQmlUrl", QUrl.fromLocalFile(MAIN).toString())
 ctx.setContextProperty("projectDir", PROJECT)
 ctx.setContextProperty("outsideDir", OUTSIDE)
+ctx.setContextProperty("iconDir", QUrl.fromLocalFile(ICONS).toString())
+ctx.setContextProperty("appVersion", "4.0.0-test")  # QField's version, as QField gives it to plugins
 engine.load(QUrl.fromLocalFile(os.path.join(HERE, "Driver.qml")))
 if not engine.rootObjects():
     print("Driver.qml failed to load")

@@ -7,15 +7,20 @@ import org.qfield
 import Theme
 
 /**
- * Menu Customizer: hide the QField menu entries you never use.
+ * Menu Customizer: hide the QField menu entries, buttons and tools you never use.
  *
  * In QField, open the Plugin Manager and tap this plugin's configure (gear)
- * button. Untick the entries you want hidden. Menus change the next time each
- * one opens; digitizing tools, COGO operations and geometry editing tools
- * change straight away.
+ * button. The settings dialog is a tree with three branches:
+ * - App: QField's own menus (including the ones beside attribute form fields),
+ *   map and side panel buttons, and editing tools. Saved in the profile.
+ * - This project: menus built from the open project, such as print layouts and
+ *   sensors. Saved for that project only.
+ * - Plugins: buttons that other plugins add. Saved in the profile.
+ * Untick what you want hidden. Menus change the next time each one opens;
+ * buttons and tools change straight away.
  *
- * Choices are kept in profiles. QField starts with the default profile, and
- * the drop-down switches to another one until QField restarts.
+ * QField starts with the default profile, and the drop-down switches to another
+ * one until QField restarts.
  */
 Item {
   id: plugin
@@ -31,14 +36,28 @@ Item {
   // The profile in use now. Switching lasts until QField restarts.
   property string currentProfile: ""
 
-  // The current profile's hidden entries as "<menu title>::<entry key>" -> true
+  // Choices for each project, by project file: { "<file>": { "hidden": [keys], "seen": [keys] } }.
+  // "seen" keeps entries of project menus that QField only fills when they open.
+  property var projectChoices: ({})
+
+  // What's hidden now, from the current profile and the open project: key -> true.
+  // Keys are "<menu title>::<entry key>", "@tool::<id>" or "@plugin::<place>::<id>".
   property var hidden: ({})
 
   readonly property var profileNames: profiles.map(p => p.name)
 
+  // The open project's file, or "" when no project is open
+  readonly property string projectFile: typeof qgisProject !== "undefined" && qgisProject && qgisProject.fileName ? String(qgisProject.fileName) : ""
+
   // The open project's folder, or "" when no project is open. QField only
   // lets plugins read and write files inside it.
-  readonly property string projectFolder: typeof qgisProject !== "undefined" && qgisProject && qgisProject.fileName ? qgisProject.homePath : ""
+  readonly property string projectFolder: projectFile !== "" ? qgisProject.homePath : ""
+
+  // QField's version: entries seen in menus QField makes on the fly are kept per version
+  readonly property string qfieldVersion: typeof appVersion !== "undefined" && appVersion ? String(appVersion) : ""
+
+  // Keys of entries seen in this QField version's on-demand menus (onDemandMenus): key -> true
+  property var seenKeys: ({})
 
   // Whether this device can hand a file to other apps (Android and iOS)
   readonly property bool canSendFiles: (platformUtilities.capabilities & PlatformUtilities.CustomSend) !== 0
@@ -46,10 +65,58 @@ Item {
   // Marks exported profile text, so import can recognise it
   readonly property string exportFormat: "qfield-menu-customizer-profiles"
 
-  // Map tool buttons that can be hidden, found by icon. QField gives them no
-  // text, so the labels are ours. With a drawer, only buttons inside that drawer
-  // count: some of these icons are used by other buttons too.
+  // Buttons that can be hidden. QField gives most of them no text, so the labels
+  // are ours. A button is found by its icon ("icons" when QField changes it with
+  // the button's state), narrowed down by "drawer" or "property" where other
+  // buttons share the icon, or by its object name. "fade" makes a button
+  // see-through and untouchable instead of shrinking it: the search bar's size
+  // follows its own state.
   readonly property var toolGroups: [
+    {
+      "title": qsTr("Map Buttons"),
+      "hint": qsTr("On the map"),
+      "drawer": "",
+      "tools": [
+        {
+          "objectName": "locatorItem",
+          "fade": true,
+          "label": qsTr("Search bar")
+        },
+        {
+          "icon": "ic_location_white_24dp",
+          "icons": ["ic_location_disabled_white_24dp", "ic_location_white_24dp", "ic_location_valid_white_24dp", "ic_location_tracking_white_24dp"],
+          "property": "followActive",
+          "label": qsTr("Positioning (its long-press opens Positioning Options)")
+        },
+        {
+          "icon": "ic_elevation_white_24dp",
+          "label": qsTr("Elevation profile, in the measure tool")
+        }
+      ]
+    },
+    {
+      "title": qsTr("Side Panel Buttons"),
+      "hint": qsTr("Top row of the side panel that the menu button opens"),
+      "drawer": "",
+      "tools": [
+        {
+          "objectName": "MeasurementButton",
+          "label": qsTr("Measure")
+        },
+        {
+          "objectName": "View3DButton",
+          "label": qsTr("3D view")
+        },
+        {
+          "objectName": "PrintItemButton",
+          "label": qsTr("Print")
+        },
+        {
+          "objectName": "CloudButton",
+          "label": qsTr("QFieldCloud")
+        }
+      ]
+    },
     {
       "title": qsTr("Digitizing Tools"),
       "hint": qsTr("Drawer at the top left while digitizing"),
@@ -125,59 +192,167 @@ Item {
     }
   ]
 
-  // Icon name -> { "key", "drawer" }. Tool keys don't depend on QField's language.
-  readonly property var toolsByIcon: {
-    const map = {};
-    for (const group of toolGroups) {
-      for (const tool of group.tools) {
-        map[tool.icon] = {
-          "key": "@tool::" + tool.icon,
-          "drawer": group.drawer
-        };
-      }
-    }
-    return map;
-  }
+  // Icon name or object name -> { "key", "drawer", "property", "fade" }.
+  // Tool keys don't depend on QField's language.
+  readonly property var toolsByIcon: toolLookup("icon")
+  readonly property var toolsByName: toolLookup("objectName")
 
-  // Tool buttons found so far: [{ "key", "item", "size" }]
+  readonly property string mainMenuTitle: qsTranslate("qgismobileapp", "Main Menu")
+  readonly property string canvasMenuTitle: qsTranslate("qgismobileapp", "Map Canvas Options")
+
+  // Key for the sub-menus QField adds to Map Canvas Options, one per feature
+  // under a long-press. Their titles are feature names, so they share this key.
+  readonly property string identifiedFeatureTitle: "@identifiedFeature"
+
+  // Menus QField makes on the fly: one per field or related feature of an open
+  // feature form, and one per feature under a long-press on the map. They're
+  // listed from here, so they show in the settings dialog when none exists.
+  // Entries are QField's own texts; one with "prefix" matches an entry whose
+  // text goes on with a name. "property" recognises a menu whose title changes;
+  // "parent" is the menu it's listed under.
+  readonly property var onDemandMenus: [
+    {
+      "title": qsTranslate("EditorWidgetBase", "Item Menu"),
+      "name": qsTr("Field Menu"),
+      "hint": qsTr("Menu button beside a text or attachment field in the attribute form"),
+      "entries": [qsTranslate("TextEdit", "Copy Text"), qsTranslate("TextEdit", "Paste Text"), qsTranslate("TextEdit", "Scan Code"), qsTranslate("ExternalResource", "Take a photo"), qsTranslate("ExternalResource", "Take a video"), qsTranslate("ExternalResource", "Record an audio clip"), qsTranslate("ExternalResource", "Attach a file"), qsTranslate("ExternalResource", "Attach a gallery item"), qsTranslate("ExternalResource", "Draw a sketch")]
+    },
+    {
+      "title": qsTranslate("RelationEditorBase", "Child Menu"),
+      "name": qsTr("Related Feature Menu"),
+      "hint": qsTr("Menu button beside a related feature in the attribute form"),
+      "entries": [qsTranslate("RelationEditorBase", "Open Form"), qsTranslate("RelationEditorBase", "Copy Feature Attributes"), qsTranslate("RelationEditorBase", "Print Atlas Feature to PDF"), qsTranslate("RelationEditorBase", "Delete Feature")]
+    },
+    {
+      "title": identifiedFeatureTitle,
+      "property": "fid",
+      "parent": canvasMenuTitle,
+      "name": qsTr("Identified Feature"),
+      "hint": qsTr("Sub-menu for each feature where you long-pressed the map"),
+      "entries": [
+        {
+          "prefix": qsTranslate("qgismobileapp", "Layer:"),
+          "key": "@layer",
+          "label": qsTr("Layer: (name)")
+        },
+        {
+          "prefix": qsTranslate("qgismobileapp", "Feature:"),
+          "key": "@feature",
+          "label": qsTr("Feature: (name)")
+        },
+        qsTranslate("qgismobileapp", "Open Feature Form"), qsTranslate("qgismobileapp", "Cut Feature"), qsTranslate("qgismobileapp", "Copy Feature"), qsTranslate("qgismobileapp", "Duplicate Feature")]
+    }
+  ]
+
+  // Map Canvas Options' entry for all the identified feature sub-menus
+  readonly property var identifiedFeaturesEntry: ({
+      "key": "@identifiedFeatures",
+      "label": qsTr("Identified features (a sub-menu each)"),
+      "prefix": ""
+    })
+
+  // Menus built from the open project. Their choices are saved for that project.
+  readonly property var projectMenus: [
+    {
+      "title": qsTranslate("qgismobileapp", "Print"),
+      "hint": qsTr("Print button, when the project has several layouts")
+    },
+    {
+      "title": qsTranslate("NavigationBar", "Print Atlas Feature(s)"),
+      "hint": qsTr("Feature menus > print")
+    },
+    {
+      "title": qsTranslate("RelationEditorBase", "Print Atlas Feature(s)"),
+      "hint": qsTr("Feature menus > print")
+    },
+    {
+      "title": qsTranslate("qgismobileapp", "Paste Into Layer"),
+      "hint": qsTr("Sub-menu of the map long-press menu, with a feature copied")
+    },
+    {
+      "title": qsTranslate("qgismobileapp", "Sensors"),
+      "hint": qsTr("Main Menu > Sensors")
+    }
+  ]
+  readonly property var projectMenuTitles: projectMenus.map(m => m.title).filter((t, i, all) => all.indexOf(t) === i)
+
+  // Where plugins put their buttons: QField's iface.addItemTo...Toolbar()
+  readonly property var pluginPlaces: [
+    {
+      "objectName": "pluginsToolbar",
+      "name": qsTr("On the map"),
+      "hint": qsTr("Below the search bar")
+    },
+    {
+      "objectName": "canvasMenuActionsToolbar",
+      "name": qsTr("Map Canvas Options"),
+      "hint": qsTr("Top row of the map long-press menu")
+    },
+    {
+      "objectName": "dashboardActionsToolbar",
+      "name": qsTr("Side panel"),
+      "hint": qsTr("Top row of the side panel, after QField's own buttons")
+    }
+  ]
+
+  // Tool and plugin buttons found so far: [{ "key", "item", "width", "height", "fade", "plugin", "label" }]
   property var toolButtons: []
 
   // Menus that already have our aboutToShow handler attached
   property var hookedMenus: []
 
-  // Entries and separators we collapsed, so they can be brought back
+  // Plugin button places whose new children we look out for
+  property var watchedPlaces: []
+
+  // Entries and buttons we collapsed, so they can be brought back
   property var collapsedItems: []
 
-  // The main menu's Settings entry always stays visible. Settings also opens
-  // the Plugin Manager, so it's the way back here if Plugin Manager is hidden.
-  readonly property string lockedKey: qsTranslate("qgismobileapp", "Main Menu") + "::" + qsTranslate("qgismobileapp", "Settings")
+  // The main menu's Settings entry always stays visible: Settings also opens the
+  // Plugin Manager, so it's the way back here. It's recognised by its text, or
+  // by its icon if QField renames it or its menu.
+  readonly property string settingsText: qsTranslate("qgismobileapp", "Settings")
+  readonly property string lockedKey: mainMenuTitle + "::" + settingsText
+  readonly property string lockedIcon: "ic_tune_white_24dp"
 
-  // Menus listed first in the settings dialog (titles use QField's own translations)
-  readonly property var preferredOrder: [qsTranslate("qgismobileapp", "Main Menu"), qsTranslate("qgismobileapp", "Map Canvas Options"), qsTranslate("qgismobileapp", "Positioning Options"), qsTranslate("qgismobileapp", "Navigation Options"), qsTranslate("NavigationBar", "Feature Menu"), qsTranslate("NavigationBar", "Feature List Menu"), qsTranslate("FeatureForm", "Feature Form Menu")]
+  // App menus listed first, in this order (titles use QField's own translations)
+  readonly property var preferredOrder: [mainMenuTitle, canvasMenuTitle, qsTranslate("qgismobileapp", "Positioning Options"), qsTranslate("qgismobileapp", "Navigation Options"), qsTranslate("NavigationBar", "Feature Menu"), qsTranslate("NavigationBar", "Feature List Menu"), qsTranslate("FeatureForm", "Feature Form Menu")].concat(onDemandMenus.map(m => m.title))
+
+  // Names shown for menus whose QField title is never on screen
+  readonly property var menuNames: {
+    const names = {};
+    for (const m of onDemandMenus) {
+      names[m.title] = m.name;
+    }
+    return names;
+  }
 
   readonly property var hints: {
     const h = {};
-    h[qsTranslate("qgismobileapp", "Main Menu")] = qsTr("Long-press the menu button at the top left, or the menu button in the side panel");
-    h[qsTranslate("qgismobileapp", "Map Canvas Options")] = qsTr("Long-press (or right-click) the map");
+    h[mainMenuTitle] = qsTr("Long-press the menu button at the top left, or the menu button in the side panel");
+    h[canvasMenuTitle] = qsTr("Long-press (or right-click) the map");
     h[qsTranslate("qgismobileapp", "Positioning Options")] = qsTr("Long-press the positioning (GNSS) button");
     h[qsTranslate("qgismobileapp", "Navigation Options")] = qsTr("Long-press the navigation button");
-    h[qsTranslate("qgismobileapp", "Paste Into Layer")] = qsTr("Sub-menu of the map long-press menu");
-    h[qsTranslate("qgismobileapp", "Sensors")] = qsTr("Main Menu > Sensors");
-    h[qsTranslate("qgismobileapp", "Print")] = qsTr("Print button, when the project has several layouts");
     h[qsTranslate("NavigationBar", "Feature Menu")] = qsTr("Menu button at the top of an open feature");
     h[qsTranslate("NavigationBar", "Feature List Menu")] = qsTr("Menu button above the list of identified features");
-    h[qsTranslate("NavigationBar", "Print Atlas Feature(s)")] = qsTr("Feature menus > print");
     h[qsTranslate("FeatureForm", "Feature Form Menu")] = qsTr("Menu button in the attribute form");
     h[qsTranslate("LayerTreeItemProperties", "Show Features Menu")] = qsTr("Layer properties > Show features drop-down");
+    for (const m of onDemandMenus) {
+      h[m.title] = m.hint;
+    }
+    for (let i = projectMenus.length - 1; i >= 0; i--) {
+      h[projectMenus[i].title] = projectMenus[i].hint;
+    }
     for (const group of toolGroups) {
       h[group.title] = group.hint;
     }
     return h;
   }
 
-  // Keys: "profileList" (JSON list, as in plugin.profiles) and "defaultProfile".
-  // Read and written with value() and setValue(), which save at once; property
-  // changes are only saved after a delay, and are lost if QField is closed first.
+  // Keys: "profileList" (JSON list, as in plugin.profiles), "defaultProfile",
+  // "projectChoices" (JSON, as in plugin.projectChoices) and "seenEntries"
+  // (JSON: { "version", "keys" }). Read and written with value() and
+  // setValue(), which save at once; property changes are only saved after a
+  // delay, and are lost if QField is closed first.
   Settings {
     id: settings
     category: "qfieldMenuCustomizer"
@@ -188,27 +363,46 @@ Item {
   Connections {
     target: iface
 
-    // Picks up menus created after startup
+    // Picks up menus and buttons created after startup
     function onLoadProjectEnded() {
       plugin.hookMenus();
     }
   }
 
+  // Menus QField makes while running, such as the ones beside attribute form
+  // fields, are caught as they open: an opening popup goes into the window's overlay.
+  Connections {
+    target: plugin.appWindow.overlay || null
+
+    function onChildrenChanged() {
+      plugin.hookOpeningMenus();
+    }
+  }
+
+  onProjectFileChanged: rebuildHidden()
+
+  // Buttons and tools follow what's hidden straight away; menus when they next open
+  onHiddenChanged: applyToTools()
+
   Component.onCompleted: {
+    loadSeenKeys();
+    loadProjectChoices();
     loadProfiles();
     hookMenus();
   }
 
   Component.onDestruction: {
-    // Plugin disabled or uninstalled: put collapsed entries back.
-    // A QField restart restores menus fully.
+    // Plugin disabled or uninstalled: put collapsed entries and buttons back.
+    // A QField restart restores them fully.
     // Fixed sizes: bindings made here stop updating once the plugin is gone.
     for (const c of collapsedItems) {
       try {
         c.item.opacity = 1;
-        if (c.size) {
-          c.item.width = c.size;
-          c.item.height = c.size;
+        if (c.fade) {
+          c.item.enabled = true;
+        } else if (c.width) {
+          c.item.width = c.width;
+          c.item.height = c.height;
         } else {
           c.item.height = c.item.implicitHeight > 0 ? c.item.implicitHeight : 48;
         }
@@ -228,7 +422,7 @@ Item {
     }
   }
 
-  // ---- Profiles ----------------------------------------------------------
+  // ---- Profiles and project choices ---------------------------------------
 
   // Entry keys from untrusted input, without duplicates
   function cleanKeys(list) {
@@ -300,62 +494,181 @@ Item {
     settings.sync();
   }
 
-  // Tools follow the current profile straight away; menus when they next open
-  onHiddenChanged: applyToTools()
+  function loadProjectChoices() {
+    let data = {};
+    try {
+      data = JSON.parse(String(settings.value("projectChoices", "")) || "{}");
+    } catch (e) {
+      data = {};
+    }
+    const clean = {};
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      for (const file of Object.keys(data)) {
+        const c = data[file];
+        if (c && typeof c === "object") {
+          clean[file] = {
+            "hidden": cleanKeys(c.hidden),
+            "seen": cleanKeys(c.seen)
+          };
+        }
+      }
+    }
+    projectChoices = clean;
+  }
+
+  function saveProjectChoices() {
+    settings.setValue("projectChoices", JSON.stringify(projectChoices));
+    settings.sync();
+  }
+
+  // The open project's choices: { "hidden", "seen" }
+  function projectEntry() {
+    const c = projectFile !== "" ? projectChoices[projectFile] : null;
+    return c ? c : {
+      "hidden": [],
+      "seen": []
+    };
+  }
+
+  function setProjectEntry(hiddenList, seenList) {
+    const all = Object.assign({}, projectChoices);
+    if (hiddenList.length === 0 && seenList.length === 0) {
+      delete all[projectFile];
+    } else {
+      all[projectFile] = {
+        "hidden": hiddenList,
+        "seen": seenList
+      };
+    }
+    projectChoices = all;
+  }
+
+  // Whether an entry belongs to a menu built from the project
+  function isProjectKey(key) {
+    const end = key.indexOf("::");
+    return end > 0 && projectMenuTitles.indexOf(key.substring(0, end)) !== -1;
+  }
+
+  function currentProfileKeys() {
+    const index = profileIndex(currentProfile);
+    return index === -1 ? [] : profiles[index].hidden;
+  }
+
+  // Puts together what the current profile and the open project hide
+  function rebuildHidden() {
+    const map = {};
+    for (const key of currentProfileKeys()) {
+      map[key] = true;
+    }
+    for (const key of projectEntry().hidden) {
+      map[key] = true;
+    }
+    hidden = map;
+  }
 
   // Puts a profile in use
   function switchProfile(name) {
-    const index = profileIndex(name);
-    if (index === -1) {
+    if (profileIndex(name) === -1) {
       return;
     }
-    const map = {};
-    for (const key of profiles[index].hidden) {
-      map[key] = true;
-    }
     currentProfile = name;
-    hidden = map;
+    rebuildHidden();
   }
 
-  // Replaces the current profile's hidden entries
-  function setHiddenKeys(keys) {
-    const map = {};
+  // Hides or shows entries. Project menu entries are saved for the open project,
+  // everything else in the current profile. Showing an entry also takes it out
+  // of the profile, where versions before 0.3 kept project menu entries.
+  function setKeysHidden(keys, isHidden) {
+    let profileKeys = currentProfileKeys().slice();
+    const entry = projectEntry();
+    let projectKeys = entry.hidden.slice();
     for (const key of keys) {
-      map[key] = true;
+      if (isHidden) {
+        const list = isProjectKey(key) && projectFile !== "" ? projectKeys : profileKeys;
+        if (list.indexOf(key) === -1) {
+          list.push(key);
+        }
+      } else {
+        profileKeys = profileKeys.filter(k => k !== key);
+        projectKeys = projectKeys.filter(k => k !== key);
+      }
     }
-    hidden = map;
     profiles = profiles.map(p => p.name === currentProfile ? {
         "name": p.name,
-        "hidden": keys
+        "hidden": profileKeys
       } : p);
     saveProfiles();
+    if (projectFile !== "") {
+      setProjectEntry(projectKeys, entry.seen);
+      saveProjectChoices();
+    }
+    rebuildHidden();
   }
 
   function setEntryHidden(key, isHidden) {
-    const keys = Object.keys(hidden).filter(k => k !== key);
-    if (isHidden) {
-      keys.push(key);
-    }
-    setHiddenKeys(keys);
+    setKeysHidden([key], isHidden);
   }
 
+  // Shows everything the profile and the open project hide
   function showAll() {
-    setHiddenKeys([]);
+    setKeysHidden(Object.keys(hidden), false);
   }
 
   // Hides every entry the settings dialog lists, except the one that always stays.
   // Entries of menus not found this time stay as they were.
   function hideAll() {
-    const keys = Object.keys(hidden);
-    for (let i = 0; i < entriesModel.count; i++) {
-      const key = entriesModel.get(i).key;
-      if (key !== lockedKey && keys.indexOf(key) === -1) {
-        keys.push(key);
-      }
+    if (!treeKeys["app"]) {
+      buildTree();
     }
-    setHiddenKeys(keys);
+    setKeysHidden((treeKeys["app"] || []).concat(treeKeys["project"] || [], treeKeys["plugins"] || []), true);
   }
 
+  // Remembers entries seen in on-demand menus, for this QField version
+  function rememberSeen(keys) {
+    const fresh = keys.filter(k => !seenKeys[k]);
+    if (fresh.length === 0) {
+      return;
+    }
+    const map = Object.assign({}, seenKeys);
+    for (const key of fresh) {
+      map[key] = true;
+    }
+    seenKeys = map;
+    settings.setValue("seenEntries", JSON.stringify({
+      "version": qfieldVersion,
+      "keys": Object.keys(map)
+    }));
+    settings.sync();
+  }
+
+  function loadSeenKeys() {
+    let data = null;
+    try {
+      data = JSON.parse(String(settings.value("seenEntries", "")) || "null");
+    } catch (e) {
+      data = null;
+    }
+    const map = {};
+    if (data && data.version === qfieldVersion) {
+      for (const key of cleanKeys(data.keys)) {
+        map[key] = true;
+      }
+    }
+    seenKeys = map;
+  }
+
+  // Remembers the open project's menu entries, as some menus are only filled when they open
+  function rememberProjectSeen(keys) {
+    if (projectFile === "") {
+      return;
+    }
+    const entry = projectEntry();
+    const fresh = keys.filter(k => entry.seen.indexOf(k) === -1);
+    if (fresh.length > 0) {
+      setProjectEntry(entry.hidden, entry.seen.concat(fresh));
+      saveProjectChoices();
+    }
+  }
   // Why a profile name can't be used, or "" if it can
   function nameProblem(name, ownName) {
     const trimmed = name.trim();
@@ -558,7 +871,7 @@ Item {
     importText.text = text;
   }
 
-  // ---- Finding menus -----------------------------------------------------
+  // ---- Finding menus and buttons ------------------------------------------
 
   function isMenu(o) {
     return typeof o.itemAt === "function" && typeof o.popup === "function" && typeof o.dismiss === "function" && typeof o.title === "string";
@@ -572,16 +885,94 @@ Item {
     return o.visible && o.height > 0 && o.opacity > 0;
   }
 
+  // Whether a QML object still exists
+  function isAlive(o) {
+    try {
+      return !!o && typeof o.objectName === "string";
+    } catch (e) {
+      return false;
+    }
+  }
+
   // "ic_cogo_white_24dp" from "qrc:/themes/qfield/nodpi/ic_cogo_white_24dp.svg"
   function iconName(source) {
     return String(source).split("/").pop().replace(/\.svg$/, "");
   }
 
-  // Walks QField's object tree from the main window. Returns its menus, and the
-  // tool buttons from toolGroups as [{ "key", "item" }].
+  function toolKey(tool) {
+    return "@tool::" + (tool.icon || tool.objectName);
+  }
+
+  // Icon name or object name -> { "key", "drawer", "property", "fade" }
+  function toolLookup(field) {
+    const map = {};
+    for (const group of toolGroups) {
+      for (const tool of group.tools) {
+        const names = field === "icon" ? (tool.icons || (tool.icon ? [tool.icon] : [])) : (tool.objectName ? [tool.objectName] : []);
+        for (const name of names) {
+          map[name] = {
+            "key": toolKey(tool),
+            "drawer": group.drawer,
+            "property": tool.property || "",
+            "fade": !!tool.fade
+          };
+        }
+      }
+    }
+    return map;
+  }
+
+  // The toolGroups entry for a button, or null
+  function matchTool(o, drawer) {
+    let tool = null;
+    if (o.iconSource !== undefined) {
+      tool = toolsByIcon[iconName(o.iconSource)];
+    }
+    if (!tool && o.objectName) {
+      tool = toolsByName[o.objectName];
+    }
+    if (tool && typeof tool.key === "string" && (tool.drawer === "" || tool.drawer === drawer) && (tool.property === "" || o[tool.property] !== undefined)) {
+      return tool;
+    }
+    return null;
+  }
+
+  // The key a menu's entries are saved under: its title, or a fixed one for a
+  // menu whose title changes
+  function menuTitle(menu) {
+    for (const m of onDemandMenus) {
+      if (m.property && menu[m.property] !== undefined) {
+        return m.title;
+      }
+    }
+    return menu.title;
+  }
+
+  function onDemandMenu(title) {
+    return onDemandMenus.find(m => m.title === title) || null;
+  }
+
+  // Entries listed for a menu even when QField hasn't made them: [{ "key", "label", "prefix" }]
+  function catalogOf(title) {
+    const m = onDemandMenu(title);
+    if (m) {
+      return m.entries.map(e => typeof e === "string" ? {
+          "key": e,
+          "label": e,
+          "prefix": ""
+        } : e);
+    }
+    return title === canvasMenuTitle ? [identifiedFeaturesEntry] : [];
+  }
+
+  // Walks QField's object tree from the main window. Returns its menus, the
+  // buttons from toolGroups as [{ "key", "item", "fade" }], and the places
+  // where plugins put buttons.
   function scanTree() {
     const menus = [];
     const tools = [];
+    const places = [];
+    const placeNames = pluginPlaces.map(p => p.objectName);
     const seen = new Set();
     const stack = [];
     // Each entry: [object, name of the drawer it's in, or ""]
@@ -611,13 +1002,17 @@ Item {
         if (o !== profileMenu) {
           menus.push(o);
         }
-      } else if (o.iconSource !== undefined) {
-        const tool = toolsByIcon[iconName(o.iconSource)];
-        if (tool && (tool.drawer === "" || tool.drawer === drawer)) {
+      } else {
+        const tool = matchTool(o, drawer);
+        if (tool) {
           tools.push({
             "key": tool.key,
-            "item": o
+            "item": o,
+            "fade": tool.fade
           });
+        }
+        if (o.objectName && placeNames.indexOf(o.objectName) !== -1) {
+          places.push(o);
         }
       }
       pushAll(o.data, drawer);
@@ -629,50 +1024,236 @@ Item {
     }
     return {
       "menus": menus,
-      "tools": tools
+      "tools": tools,
+      "places": places
     };
   }
 
   function hookMenus() {
     const found = scanTree();
-    hookTools(found.tools);
-    // Forget menus that have been destroyed since the last scan
-    hookedMenus = hookedMenus.filter(m => {
-      try {
-        return m && typeof m.title === "string";
-      } catch (e) {
-        return false;
-      }
-    });
+    forgetDestroyed();
+    watchPlaces(found.places);
+    let tools = found.tools;
+    for (const place of found.places) {
+      tools = tools.concat(pluginButtonsIn(place));
+    }
+    hookTools(tools);
     for (const menu of found.menus) {
-      if (hookedMenus.indexOf(menu) !== -1) {
+      hookMenu(menu);
+    }
+  }
+
+  // Attaches our aboutToShow handler, once per menu. Returns whether the menu is new.
+  function hookMenu(menu) {
+    if (menu === profileMenu || hookedMenus.indexOf(menu) !== -1) {
+      return false;
+    }
+    hookedMenus.push(menu);
+    menu.aboutToShow.connect(plugin, function () {
+      plugin.applyToMenu(menu);
+    });
+    return true;
+  }
+
+  // Forgets menus and items destroyed since, such as those of a closed feature form
+  function forgetDestroyed() {
+    hookedMenus = hookedMenus.filter(m => isAlive(m));
+    collapsedItems = collapsedItems.filter(c => isAlive(c.item));
+  }
+
+  // Hooks menus QField made after the last scan as they open, and applies the
+  // profile to them straight away in case aboutToShow came first
+  function hookOpeningMenus() {
+    const children = appWindow.overlay.children;
+    for (let i = 0; i < children.length; i++) {
+      const menu = menuOfPopupItem(children[i]);
+      if (menu && menu !== profileMenu && hookedMenus.indexOf(menu) === -1) {
+        forgetDestroyed();
+        hookMenu(menu);
+        applyToMenu(menu);
+      }
+    }
+  }
+
+  // The menu an overlay child shows, or null. Menu entries know their menu.
+  function menuOfPopupItem(item) {
+    try {
+      const model = item.contentItem ? item.contentItem.model : null;
+      if (!model || typeof model.get !== "function" || typeof model.count !== "number") {
+        return null;
+      }
+      for (let i = 0; i < model.count; i++) {
+        const entry = model.get(i);
+        if (entry && entry.menu && isMenu(entry.menu)) {
+          return entry.menu;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  // ---- Plugin buttons -----------------------------------------------------
+
+  // Looks out for buttons plugins add to a place later. They're looked at once
+  // the plugin has finished making them.
+  function watchPlaces(places) {
+    for (const place of places) {
+      if (watchedPlaces.indexOf(place) !== -1) {
         continue;
       }
-      hookedMenus.push(menu);
-      menu.aboutToShow.connect(plugin, function () {
-        plugin.applyToMenu(menu);
+      watchedPlaces.push(place);
+      const hookPlace = function () {
+        plugin.hookTools(plugin.pluginButtonsIn(place));
+      };
+      place.childrenChanged.connect(plugin, function () {
+        Qt.callLater(hookPlace);
       });
     }
   }
 
-  // Returns { key, label } for a menu entry, or null if it can't be customized
+  // The buttons plugins put in a place: [{ "key", "item", "label", "plugin" }].
+  // QField's own buttons there are tools.
+  function pluginButtonsIn(place) {
+    const found = [];
+    const children = place.children || [];
+    for (let i = 0; i < children.length; i++) {
+      const item = children[i];
+      if (matchTool(item, "")) {
+        continue;
+      }
+      const id = pluginButtonId(item);
+      if (!id) {
+        continue;
+      }
+      let key = "@plugin::" + place.objectName + "::" + id.id;
+      // Two buttons alike from one plugin
+      for (let n = 2; found.some(f => f.key === key); n++) {
+        key = "@plugin::" + place.objectName + "::" + id.id + "#" + n;
+      }
+      found.push({
+        "key": key,
+        "item": item,
+        "label": id.label,
+        "plugin": true
+      });
+    }
+    return found;
+  }
+
+  // A plugin button's id and label, from its icon file, its text or its object name.
+  // An icon in a plugin's folder gives the folder's name, which names the plugin.
+  function pluginButtonId(item) {
+    const icon = findInItem(item, 3, o => {
+      const s = o.iconSource !== undefined ? o.iconSource : o.icon && o.icon.source !== undefined ? o.icon.source : "";
+      return s ? String(s) : "";
+    });
+    const text = findInItem(item, 1, o => typeof o.text === "string" ? o.text.trim() : "");
+    if (icon) {
+      const parts = icon.split("/").filter(p => p !== "");
+      const file = parts.pop() || "";
+      const folder = parts.pop() || "";
+      if (icon.indexOf("qrc:") === 0) {
+        return {
+          "id": iconName(file),
+          "label": text || iconName(file)
+        };
+      }
+      return {
+        "id": folder + "/" + file,
+        "label": text || folder
+      };
+    }
+    if (text) {
+      return {
+        "id": "text:" + text,
+        "label": text
+      };
+    }
+    if (item.objectName) {
+      return {
+        "id": "name:" + item.objectName,
+        "label": item.objectName
+      };
+    }
+    return null;
+  }
+
+  // The first value read() finds in an item or its children, a few levels deep
+  function findInItem(item, depth, read) {
+    try {
+      const value = read(item);
+      if (value) {
+        return value;
+      }
+    } catch (e) {}
+    if (depth > 0) {
+      const children = item.children || [];
+      for (let i = 0; i < children.length; i++) {
+        const value = findInItem(children[i], depth - 1, read);
+        if (value) {
+          return value;
+        }
+      }
+    }
+    return "";
+  }
+
+  // A label for a hidden plugin button that isn't loaded now, from its key
+  function pluginLabelFromKey(key) {
+    const id = key.split("::").slice(2).join("::").replace(/#\d+$/, "");
+    if (id.indexOf("text:") === 0 || id.indexOf("name:") === 0) {
+      return id.substring(5);
+    }
+    return id.indexOf("/") !== -1 ? id.split("/")[0] : id;
+  }
+
+  // ---- Hiding entries ----------------------------------------------------
+
+  // Returns { key, label, locked } for a menu entry, or null if it can't be customized
   function describeEntry(menu, item) {
     if (!item || isSeparator(item)) {
       return null;
     }
+    // The row of plugin buttons at the top of Map Canvas Options: listed under Plugins
+    if (item.objectName && pluginPlaces.some(p => p.objectName === item.objectName)) {
+      return null;
+    }
+    const title = menuTitle(menu);
     if (typeof item.text === "string") {
       // The long-press menu's coordinate line: its text changes every time, so key it by its icon
       if (menu.objectName === "canvasMenu" && item.icon && String(item.icon.source).indexOf("ic_copy") !== -1) {
         return {
           "key": "@coordinates",
-          "label": qsTr("Coordinates (tap to copy)")
+          "label": qsTr("Coordinates (tap to copy)"),
+          "locked": false
+        };
+      }
+      // A long-pressed feature's sub-menu: one per feature, so one entry for them all
+      if (item.subMenu && isMenu(item.subMenu) && menuTitle(item.subMenu) === identifiedFeatureTitle) {
+        return {
+          "key": identifiedFeaturesEntry.key,
+          "label": identifiedFeaturesEntry.label,
+          "locked": false
         };
       }
       const text = item.text.trim();
-      return text !== "" ? {
+      if (text === "") {
+        return null;
+      }
+      for (const e of catalogOf(title)) {
+        if (e.prefix && text.indexOf(e.prefix) === 0) {
+          return {
+            "key": e.key,
+            "label": e.label,
+            "locked": false
+          };
+        }
+      }
+      const icon = item.icon ? iconName(item.icon.source) : "";
+      return {
         "key": text,
-        "label": text
-      } : null;
+        "label": text,
+        "locked": title + "::" + text === lockedKey || (icon === lockedIcon && (title === mainMenuTitle || text === settingsText))
+      };
     }
     // Composite rows, such as Undo / Redo at the top of the main menu
     const texts = [];
@@ -685,11 +1266,10 @@ Item {
     }
     return texts.length > 0 ? {
       "key": "@row:" + texts.join("|"),
-      "label": texts.join(" / ")
+      "label": texts.join(" / "),
+      "locked": false
     } : null;
   }
-
-  // ---- Hiding entries ----------------------------------------------------
 
   function indexOfCollapsed(item) {
     for (let i = 0; i < collapsedItems.length; i++) {
@@ -726,7 +1306,7 @@ Item {
   }
 
   function applyToMenu(menu) {
-    const title = menu.title;
+    const title = menuTitle(menu);
 
     // Separators are re-evaluated on every opening
     for (const c of collapsedItems.filter(c => c.menu === menu && c.separator)) {
@@ -734,6 +1314,7 @@ Item {
     }
 
     let hiddenCount = 0;
+    const keys = [];
     for (let i = 0; i < menu.count; i++) {
       const item = menu.itemAt(i);
       const entry = describeEntry(menu, item);
@@ -741,7 +1322,8 @@ Item {
         continue;
       }
       const key = title + "::" + entry.key;
-      if (hidden[key] && key !== lockedKey) {
+      keys.push(key);
+      if (hidden[key] && !entry.locked) {
         collapse(menu, item, false);
         hiddenCount++;
       } else if (indexOfCollapsed(item) !== -1 || item.height === 0) {
@@ -749,6 +1331,12 @@ Item {
         // or replaced by an update) whose height binding stopped with it
         restore(item);
       }
+    }
+
+    if (onDemandMenu(title)) {
+      rememberSeen(keys);
+    } else if (projectMenuTitles.indexOf(title) !== -1) {
+      rememberProjectSeen(keys);
     }
 
     if (hiddenCount > 0) {
@@ -759,24 +1347,21 @@ Item {
     }
   }
 
-  // ---- Hiding tool buttons ----------------------------------------------
+  // ---- Hiding buttons ----------------------------------------------------
 
   // Adds newly found buttons to toolButtons, with the size each has when shown
   function hookTools(found) {
-    const kept = toolButtons.filter(t => {
-      try {
-        return t.item && typeof t.item.width === "number";
-      } catch (e) {
-        return false;
-      }
-    });
+    const kept = toolButtons.filter(t => isAlive(t.item));
     for (const f of found) {
       if (!kept.some(t => t.item === f.item)) {
-        const size = Math.max(f.item.width, f.item.height);
         kept.push({
           "key": f.key,
           "item": f.item,
-          "size": size > 0 ? size : 40
+          "width": f.item.width > 0 ? f.item.width : 40,
+          "height": f.item.height > 0 ? f.item.height : 40,
+          "fade": !!f.fade,
+          "plugin": !!f.plugin,
+          "label": f.label || ""
         });
       }
     }
@@ -789,7 +1374,9 @@ Item {
       try {
         if (hidden[t.key]) {
           collapseTool(t);
-        } else if (indexOfCollapsed(t.item) !== -1 || t.item.width === 0) {
+        } else if (indexOfCollapsed(t.item) !== -1) {
+          restoreTool(t);
+        } else if (!t.plugin && (t.fade ? !t.item.enabled && t.item.opacity === 0 : t.item.width === 0)) {
           // A width of 0 is either QField hiding the button, which the restored
           // binding repeats, or one left by an earlier copy of the plugin
           restoreTool(t);
@@ -798,17 +1385,24 @@ Item {
     }
   }
 
-  // Zero size takes the button out of its drawer or bar, and it can't be tapped
+  // Zero size takes a button out of its drawer or bar, and it can't be tapped.
+  // A faded one keeps its size, but can't be seen or tapped.
   function collapseTool(t) {
-    t.item.width = 0;
-    t.item.height = 0;
+    if (t.fade) {
+      t.item.enabled = false;
+    } else {
+      t.item.width = 0;
+      t.item.height = 0;
+    }
     t.item.opacity = 0;
     if (indexOfCollapsed(t.item) === -1) {
       collapsedItems.push({
         "menu": null,
         "item": t.item,
         "separator": false,
-        "size": t.size
+        "width": t.width,
+        "height": t.height,
+        "fade": t.fade
       });
     }
   }
@@ -820,13 +1414,18 @@ Item {
       collapsedItems.splice(index, 1);
     }
     const item = t.item;
-    const size = t.size;
+    const width = t.width;
+    const height = t.height;
     item.opacity = 1;
+    if (t.fade) {
+      item.enabled = true;
+      return;
+    }
     item.width = Qt.binding(function () {
-      return item.visible ? size : 0;
+      return item.visible ? width : 0;
     });
     item.height = Qt.binding(function () {
-      return item.visible ? size : 0;
+      return item.visible ? height : 0;
     });
   }
 
@@ -856,74 +1455,361 @@ Item {
       collapse(menu, pending, true);
     }
   }
+  // ---- Settings dialog tree ----------------------------------------------
 
-  // ---- Settings dialog ---------------------------------------------------
+  // The tree: nodes { "id", "kind" ("branch", "group" or "entry"), "label",
+  // "hint", "note", "key", "locked", "children" }
+  property var treeNodes: []
 
+  // Node id -> keys of the entries under it that can be hidden
+  property var treeKeys: ({})
+
+  // Entry key -> ids of the nodes above it
+  property var treePaths: ({})
+
+  // Ids of expanded nodes. Branches start expanded, menus and tool groups collapsed.
+  property var expanded: ({
+      "app": true,
+      "project": true,
+      "plugins": true
+    })
+
+  // The rows on screen: the tree's nodes whose parents are expanded
   ListModel {
-    id: entriesModel
+    id: rowsModel
   }
 
-  function refreshEntries() {
-    hookMenus();
+  function treeNode(id, kind, label, hint, note, key, locked) {
+    return {
+      "id": id,
+      "kind": kind,
+      "label": label,
+      "hint": hint || "",
+      "note": note || "",
+      "key": key || "",
+      "locked": !!locked,
+      "children": []
+    };
+  }
+
+  function entryNode(key, label, note, locked) {
+    return treeNode("entry:" + key, "entry", label, "", note, key, locked);
+  }
+
+  // Entries of the live menus whose titles pass accept(): title -> [{ key, label, locked }]
+  function liveEntries(accept) {
     const groups = {};
-    const titles = [];
     for (const menu of hookedMenus) {
-      const title = menu.title;
-      if (!title) {
+      if (!isAlive(menu)) {
         continue;
       }
-      if (!groups[title]) {
-        groups[title] = {
-          "seen": {},
-          "entries": []
-        };
-        titles.push(title);
+      const title = menuTitle(menu);
+      if (!title || !accept(title)) {
+        continue;
       }
-      const group = groups[title];
+      const list = groups[title] || (groups[title] = []);
       for (let i = 0; i < menu.count; i++) {
         const entry = describeEntry(menu, menu.itemAt(i));
-        if (!entry || group.seen[entry.key]) {
-          continue;
+        if (entry && !list.some(e => e.key === entry.key)) {
+          list.push(entry);
         }
-        group.seen[entry.key] = true;
-        group.entries.push(entry);
       }
     }
+    return groups;
+  }
 
-    titles.sort((a, b) => {
+  function sortTitles(titles) {
+    return titles.sort((a, b) => {
       const ia = preferredOrder.indexOf(a);
       const ib = preferredOrder.indexOf(b);
       if (ia !== -1 || ib !== -1) {
         return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
       }
-      return a.localeCompare(b);
+      return (menuNames[a] || a).localeCompare(menuNames[b] || b);
     });
+  }
 
-    entriesModel.clear();
-    for (const title of titles) {
-      for (const entry of groups[title].entries) {
-        const key = title + "::" + entry.key;
-        entriesModel.append({
-          "menuTitle": title,
-          "key": key,
-          "label": entry.label,
-          "locked": key === lockedKey
-        });
+  // App: QField's menus (live ones, and the on-demand ones from onDemandMenus), then its buttons
+  function appBranch() {
+    const branch = treeNode("app", "branch", qsTr("App"), qsTr("QField's own menus, buttons and tools. Saved in the profile."));
+    const live = liveEntries(t => projectMenuTitles.indexOf(t) === -1);
+    const titles = Object.keys(live);
+    for (const m of onDemandMenus) {
+      if (titles.indexOf(m.title) === -1) {
+        titles.push(m.title);
       }
     }
-    // Tools are listed whether or not QField has made their buttons yet
+    const groups = {};
+    for (const title of sortTitles(titles)) {
+      const group = treeNode("app/" + title, "group", menuNames[title] || title, hints[title]);
+      const add = (key, label, note, locked) => {
+        if (!group.children.some(c => c.key === title + "::" + key)) {
+          group.children.push(entryNode(title + "::" + key, label, note, locked));
+        }
+      };
+      if (onDemandMenu(title)) {
+        // In QField's order. Seen ones not listed here are ones QField has changed or added.
+        for (const e of catalogOf(title)) {
+          add(e.key, e.label, seenKeys[title + "::" + e.key] ? "" : qsTr("Not seen yet in this QField version"), false);
+        }
+        for (const e of live[title] || []) {
+          add(e.key, e.label, "", e.locked);
+        }
+        for (const seenKey of Object.keys(seenKeys)) {
+          if (seenKey.indexOf(title + "::") === 0) {
+            const key = seenKey.substring(title.length + 2);
+            add(key, key, "", false);
+          }
+        }
+      } else {
+        for (const e of (live[title] || []).concat(catalogOf(title))) {
+          add(e.key, e.label, "", e.locked);
+        }
+      }
+      groups[title] = group;
+    }
+    // Sub-menus go under the menu they open from
+    for (const title of Object.keys(groups)) {
+      const m = onDemandMenu(title);
+      const parentGroup = m && m.parent ? groups[m.parent] : null;
+      if (parentGroup) {
+        groups[title].id = parentGroup.id + "/" + title;
+        parentGroup.children.push(groups[title]);
+      } else {
+        branch.children.push(groups[title]);
+      }
+    }
     for (const group of toolGroups) {
+      const node = treeNode("tools/" + group.title, "group", group.title, group.hint);
       for (const tool of group.tools) {
-        entriesModel.append({
-          "menuTitle": group.title,
-          "key": "@tool::" + tool.icon,
-          "label": tool.label,
-          "locked": false
-        });
+        const key = toolKey(tool);
+        const found = toolButtons.some(t => t.key === key);
+        node.children.push(entryNode(key, tool.label, found ? "" : qsTr("Not found in this QField version"), false));
+      }
+      branch.children.push(node);
+    }
+    return branch;
+  }
+
+  // This project: entries of menus built from the open project
+  function projectBranch() {
+    const name = projectFile.split("/").pop();
+    const branch = treeNode("project", "branch", qsTr("This project"), projectFile === "" ? qsTr("Open a project to choose entries of menus built from it, such as print layouts.") : qsTr("Menus built from %1. Saved for this project only.").arg(name));
+    if (projectFile === "") {
+      return branch;
+    }
+    const live = liveEntries(t => projectMenuTitles.indexOf(t) !== -1);
+    const liveKeys = [];
+    for (const title of Object.keys(live)) {
+      for (const e of live[title]) {
+        liveKeys.push(title + "::" + e.key);
+      }
+    }
+    rememberProjectSeen(liveKeys);
+    const entry = projectEntry();
+    // Entries of menus QField only fills when they open, and choices kept in the profile before 0.3
+    const known = entry.seen.concat(entry.hidden, currentProfileKeys().filter(k => isProjectKey(k)));
+    for (const title of projectMenuTitles) {
+      const group = treeNode("project/" + title, "group", title, hints[title]);
+      const add = (key, label) => {
+        if (!group.children.some(c => c.key === title + "::" + key)) {
+          group.children.push(entryNode(title + "::" + key, label, "", false));
+        }
+      };
+      for (const e of live[title] || []) {
+        add(e.key, e.label);
+      }
+      for (const k of known) {
+        if (k.indexOf(title + "::") === 0) {
+          const key = k.substring(title.length + 2);
+          add(key, key);
+        }
+      }
+      if (group.children.length > 0) {
+        branch.children.push(group);
+      }
+    }
+    if (branch.children.length === 0) {
+      branch.hint = qsTr("Nothing from %1 yet. Print layouts and sensors show here once QField has loaded them, and layers to paste into once that menu has opened.").arg(name);
+    }
+    return branch;
+  }
+
+  // Plugins: buttons other plugins added, by where they are
+  function pluginsBranch() {
+    const branch = treeNode("plugins", "branch", qsTr("Plugins"), qsTr("Buttons other plugins add. Saved in the profile."));
+    for (const place of pluginPlaces) {
+      const prefix = "@plugin::" + place.objectName + "::";
+      const group = treeNode("plugins/" + place.objectName, "group", place.name, place.hint);
+      for (const t of toolButtons) {
+        if (t.plugin && t.key.indexOf(prefix) === 0 && !group.children.some(c => c.key === t.key)) {
+          group.children.push(entryNode(t.key, t.label, "", false));
+        }
+      }
+      // Hidden, but from a plugin that isn't loaded now
+      for (const key of currentProfileKeys()) {
+        if (key.indexOf(prefix) === 0 && !group.children.some(c => c.key === key)) {
+          group.children.push(entryNode(key, pluginLabelFromKey(key), qsTr("Not loaded now"), false));
+        }
+      }
+      if (group.children.length > 0) {
+        branch.children.push(group);
+      }
+    }
+    if (branch.children.length === 0) {
+      branch.hint = qsTr("No plugin has added buttons.");
+    }
+    return branch;
+  }
+
+  // Finds the current menus and buttons, and makes the tree and its rows anew
+  function buildTree() {
+    hookMenus();
+    const nodes = [appBranch(), projectBranch(), pluginsBranch()];
+    const keys = {};
+    const paths = {};
+    const walk = (node, ancestors) => {
+      if (node.kind === "entry") {
+        paths[node.key] = ancestors;
+        return node.locked ? [] : [node.key];
+      }
+      let list = [];
+      for (const child of node.children) {
+        list = list.concat(walk(child, ancestors.concat([node.id])));
+      }
+      keys[node.id] = list;
+      return list;
+    };
+    for (const node of nodes) {
+      walk(node, []);
+    }
+    treeNodes = nodes;
+    treeKeys = keys;
+    treePaths = paths;
+    refreshRows();
+  }
+
+  function rowOf(node, depth) {
+    return {
+      "rowId": node.id,
+      "kind": node.kind,
+      "depth": depth,
+      "label": node.label,
+      "hint": node.hint,
+      "note": node.note,
+      "key": node.key,
+      "locked": node.locked,
+      "expandable": node.kind !== "entry" && node.children.length > 0,
+      "canHide": node.kind === "entry" ? !node.locked : (treeKeys[node.id] || []).length > 0
+    };
+  }
+
+  // A node's row and, if it's expanded, the rows under it
+  function visibleRows(node, depth, rows) {
+    rows.push(rowOf(node, depth));
+    if (node.kind !== "entry" && expanded[node.id]) {
+      for (const child of node.children) {
+        visibleRows(child, depth + 1, rows);
+      }
+    }
+    return rows;
+  }
+
+  function refreshRows() {
+    rowsModel.clear();
+    for (const node of treeNodes) {
+      for (const row of visibleRows(node, 0, [])) {
+        rowsModel.append(row);
       }
     }
   }
 
+  function findNode(id, list) {
+    for (const node of list || treeNodes) {
+      if (node.id === id) {
+        return node;
+      }
+      const found = findNode(id, node.children);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  function rowIndex(id) {
+    for (let i = 0; i < rowsModel.count; i++) {
+      if (rowsModel.get(i).rowId === id) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Opens or closes a branch or group. Rows are added or removed in place, so
+  // the list doesn't jump.
+  function toggleExpanded(id) {
+    const index = rowIndex(id);
+    const node = findNode(id);
+    if (index === -1 || !node) {
+      return;
+    }
+    const open = Object.assign({}, expanded);
+    open[id] = !open[id];
+    expanded = open;
+    const depth = rowsModel.get(index).depth;
+    let end = index + 1;
+    while (end < rowsModel.count && rowsModel.get(end).depth > depth) {
+      end++;
+    }
+    if (end > index + 1) {
+      rowsModel.remove(index + 1, end - index - 1);
+    }
+    if (open[id]) {
+      let at = index + 1;
+      for (const child of node.children) {
+        for (const row of visibleRows(child, depth + 1, [])) {
+          rowsModel.insert(at++, row);
+        }
+      }
+    }
+  }
+
+  // Opens the branch and groups above an entry. Returns its row, or -1.
+  function revealEntry(key) {
+    const path = treePaths[key];
+    if (!path) {
+      return -1;
+    }
+    for (const id of path) {
+      if (!expanded[id]) {
+        toggleExpanded(id);
+      }
+    }
+    return rowIndex("entry:" + key);
+  }
+
+  // How many of the entries under a branch or group are hidden
+  function hiddenCount(id) {
+    let n = 0;
+    for (const key of treeKeys[id] || []) {
+      if (hidden[key]) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  function groupState(id) {
+    const n = hiddenCount(id);
+    return n === 0 ? Qt.Checked : n === (treeKeys[id] || []).length ? Qt.Unchecked : Qt.PartiallyChecked;
+  }
+
+  // A branch or group's box: hides everything under it if anything shows, else shows it all
+  function toggleGroup(id) {
+    const keys = treeKeys[id] || [];
+    setKeysHidden(keys, keys.some(k => !hidden[k]));
+  }
   Dialog {
     id: configDialog
     parent: plugin.appWindow.contentItem
@@ -939,7 +1825,7 @@ Item {
     standardButtons: Dialog.Close
 
     onAboutToShow: {
-      plugin.refreshEntries();
+      plugin.buildTree();
       const closeButton = standardButton(Dialog.Close);
       if (closeButton) {
         closeButton.text = qsTr("Close");
@@ -996,7 +1882,7 @@ Item {
 
         Label {
           Layout.fillWidth: true
-          text: qsTr("Untick entries to hide them. Menus change the next time they open, tools straight away.")
+          text: qsTr("Untick what you want hidden. Tap a menu to see its entries. Menus change the next time they open, buttons and tools straight away.")
           wrapMode: Text.WordWrap
           font: Theme.tipFont
           color: Theme.secondaryTextColor
@@ -1025,42 +1911,119 @@ Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
-        model: entriesModel
+        model: rowsModel
 
-        section.property: "menuTitle"
-        section.delegate: Column {
+        delegate: Item {
+          id: row
+
+          required property string rowId
+          required property string kind
+          required property int depth
+          required property string label
+          required property string hint
+          required property string note
+          required property string key
+          required property bool locked
+          required property bool expandable
+          required property bool canHide
+
+          readonly property bool isEntry: kind === "entry"
+          readonly property bool isOpen: !!plugin.expanded[rowId]
+          readonly property int wantedState: isEntry ? (locked || !plugin.hidden[key] ? Qt.Checked : Qt.Unchecked) : plugin.groupState(rowId)
+          // Whether it shows, or for a group, whether anything under it shows
+          readonly property bool checked: wantedState !== Qt.Unchecked
+          readonly property string text: locked ? label + " " + qsTr("(always shown)") : label
+
+          // Tapping a branch or group opens or closes it; tapping an entry hides or shows it
+          function activate() {
+            if (expandable) {
+              plugin.toggleExpanded(rowId);
+            } else if (isEntry && canHide) {
+              plugin.setEntryHidden(key, !plugin.hidden[key]);
+            }
+          }
+
           width: entriesList.width
-          topPadding: 14
-          bottomPadding: 2
+          height: Math.max(44, texts.implicitHeight + 10)
 
-          Label {
-            width: parent.width
-            text: section
-            font: Theme.strongFont
+          Rectangle {
+            anchors.fill: parent
+            visible: row.kind === "branch"
             color: Theme.mainColor
-            wrapMode: Text.WordWrap
+            opacity: 0.15
           }
 
-          Label {
-            width: parent.width
-            text: plugin.hints[section] || ""
-            visible: text !== ""
-            font: Theme.tipFont
-            color: Theme.secondaryTextColor
-            wrapMode: Text.WordWrap
+          MouseArea {
+            anchors.fill: parent
+            onClicked: row.activate()
           }
-        }
 
-        delegate: CheckDelegate {
-          width: entriesList.width
-          text: model.locked ? model.label + " " + qsTr("(always shown)") : model.label
-          font: Theme.defaultFont
-          enabled: !model.locked
-          checked: !plugin.hidden[model.key]
-          onToggled: {
-            plugin.setEntryHidden(model.key, !checked);
-            // Tapping set checked directly; follow the profile again for Show all, Hide all and switching
-            checked = Qt.binding(() => !plugin.hidden[model.key]);
+          RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: row.depth * 14
+            spacing: 0
+
+            QfToolButton {
+              objectName: "expandButton"
+              Layout.preferredWidth: 32
+              Layout.preferredHeight: 32
+              opacity: row.expandable ? 1 : 0
+              enabled: row.expandable
+              iconSource: Theme.getThemeVectorIcon(row.isOpen ? "ic_chevron_down" : "ic_chevron_right_white_24dp")
+              iconColor: Theme.mainTextColor
+              bgcolor: "transparent"
+              onClicked: row.activate()
+            }
+
+            CheckBox {
+              objectName: "rowCheck"
+              tristate: !row.isEntry
+              enabled: row.canHide
+              checkState: row.wantedState
+              onClicked: {
+                if (row.isEntry) {
+                  plugin.setEntryHidden(row.key, !plugin.hidden[row.key]);
+                } else {
+                  plugin.toggleGroup(row.rowId);
+                }
+                // Tapping set the state directly; follow the choices again
+                checkState = Qt.binding(() => row.wantedState);
+              }
+            }
+
+            ColumnLayout {
+              id: texts
+              Layout.fillWidth: true
+              spacing: 0
+
+              Label {
+                Layout.fillWidth: true
+                text: row.text
+                font: row.isEntry ? Theme.defaultFont : Theme.strongFont
+                color: row.kind === "branch" ? Theme.mainColor : Theme.mainTextColor
+                wrapMode: Text.WordWrap
+              }
+
+              Label {
+                Layout.fillWidth: true
+                text: row.note !== "" ? row.note : row.hint
+                visible: text !== ""
+                font: Theme.tipFont
+                color: row.note !== "" ? Theme.warningColor : Theme.secondaryTextColor
+                wrapMode: Text.WordWrap
+              }
+            }
+
+            Label {
+              Layout.rightMargin: 6
+              visible: !row.isEntry && text !== ""
+              text: {
+                const n = plugin.hiddenCount(row.rowId);
+                return n > 0 ? qsTr("%1 hidden").arg(n) : "";
+              }
+              font: Theme.tipFont
+              color: Theme.secondaryTextColor
+            }
           }
         }
 
@@ -1068,7 +2031,6 @@ Item {
       }
     }
   }
-
   Menu {
     id: profileMenu
     font: Theme.defaultFont

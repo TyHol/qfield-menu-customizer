@@ -1,0 +1,10 @@
+<component name="libraryTable">
+  <library name="dist">
+    <CLASSES>
+      <root url="jar://$PROJECT_DIR$/dist/qfield-menu-customizer-v0.2.zip!/" />
+      <root url="jar://$PROJECT_DIR$/dist/qfield-menu-customizer-v0.1.zip!/" />
+    </CLASSES>
+    <JAVADOC />
+    <SOURCES />
+  </library>
+</component>
