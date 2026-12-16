@@ -1,0 +1,6 @@
+[general]
+name=Menu Customizer
+description=Choose which entries appear in QField's menus. Hide the options you never use.
+author=TyHol
+version=1.0.0
+icon=icon.svg
