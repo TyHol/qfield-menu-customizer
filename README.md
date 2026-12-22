@@ -2,16 +2,16 @@
 
 A QField app-wide plugin for hiding the menu entries, map buttons and editing tools you never use, including buttons other plugins add. Keep different sets of choices as profiles and switch between them.
 
-Latest release: **[v0.3](https://github.com/TyHol/qfield-menu-customizer/releases/latest)**
+Latest release: **[v0.4](https://github.com/TyHol/qfield-menu-customizer/releases/latest)**
 
 ## Install
-<img width="150" height="150" alt="image" src="https://github.com/user-attachments/assets/4be715ac-22cc-4970-8963-828142ad264c" />
+<img width="150" height="150" alt="Install QR code" src="install_qr_qfield-menu-customizer-v0.4.png" />
 
 
 **From a link:** in QField, open **Settings → Plugins → Install plugin from URL** and paste the link below, or scan the QR code:
 
 ```
-https://github.com/TyHol/qfield-menu-customizer/releases/download/v0.3/qfield-menu-customizer-v0.3.zip
+https://github.com/TyHol/qfield-menu-customizer/releases/download/v0.4/qfield-menu-customizer-v0.4.zip
 ```
 
 Then enable **Menu Customizer** in Plugin Manager.
