@@ -1,6 +1,6 @@
 [general]
 name=Menu Customizer
-description=Choose which entries appear in QField's menus, including field menus, and which map buttons, editing tools and plugin buttons show. Hide the options you never use, with profiles to switch between and choices kept per project for project menus.
+description=Choose which entries appear in QField's menus, including field menus, and which map buttons, editing tools and plugin buttons show. Hide what you never use, with profiles and per-project choices.
 author=TyHol
 version=0.4
 icon=icon.svg
